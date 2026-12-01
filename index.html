@@ -358,7 +358,7 @@ const CATS=[
 const N=CATS.length;
 const FINALISTAS=4;
 const CHUNK=900000;                 // bytes por trozo guardado en Firestore
-const MAX_CHUNKS=20;                // vídeo de unos 17 MB como mucho
+const MAX_CHUNKS=45;                // vídeo de unos 38 MB como mucho (cámbialo también en firestore.rules)
 const MAX_VIDEO=CHUNK*MAX_CHUNKS;
 const ME_KEY="insertaos-me",GALA_KEY="insertaos-gala";
 const draftKey=(r,n)=>`insertaos-draft${r}-${n}`;
@@ -459,9 +459,16 @@ async function ensureFinalists(){
 async function compressImage(file){
   const url=URL.createObjectURL(file);
   try{
-    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
-    const k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
-    const cv=document.createElement("canvas");cv.width=Math.round(img.naturalWidth*k);cv.height=Math.round(img.naturalHeight*k);
+    let img=null,w=0,h=0;
+    // createImageBitmap lee más formatos; si tarda más de 3 s se usa <img>
+    try{img=await Promise.race([createImageBitmap(file,{imageOrientation:"from-image"}),sleep(3000).then(()=>null)]);if(img){w=img.width;h=img.height}}catch(e){img=null}
+    if(!img){
+      img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error("formato"));i.src=url});
+      w=img.naturalWidth;h=img.naturalHeight;
+    }
+    if(!w||!h)throw new Error("formato");
+    const k=Math.min(1,1600/Math.max(w,h));
+    const cv=document.createElement("canvas");cv.width=Math.max(1,Math.round(w*k));cv.height=Math.max(1,Math.round(h*k));
     cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
     for(const q of [.85,.75,.62,.5]){const b=await new Promise(r=>cv.toBlob(r,"image/jpeg",q));if(b&&b.size<=CHUNK)return b}
     throw new Error("grande");
@@ -805,12 +812,22 @@ async function pickFile(c,f){
   S.status="";
   try{
     let blob=f,type=f.type||"";
-    if(c.media==="image"){if(!type.startsWith("image/"))throw new Error("Eso no es una foto.");blob=await compressImage(f);type="image/jpeg"}
+    if(c.media==="image"){if(type&&!type.startsWith("image/"))throw new Error("Eso no es una foto.");blob=await compressImage(f);type="image/jpeg"}
     else{if(!type.startsWith("video/"))throw new Error("Eso no es un vídeo.");if(f.size>MAX_VIDEO)throw new Error(`El vídeo pesa ${mb(f.size)} y el máximo es ${mb(MAX_VIDEO)}. Pásalo por WhatsApp para comprimirlo y vuelve a probar.`)}
     if(S.pending)URL.revokeObjectURL(S.pending.url);
     S.pending={cat:c.id,blob,type,url:URL.createObjectURL(blob),title:""};
-  }catch(e){S.status=e.message==="grande"?"No se ha podido reducir la foto. Prueba con otra.":e.message||"No se ha podido abrir el archivo."}
+  }catch(e){console.error(e);S.status=e.message==="grande"?"No se ha podido reducir la foto. Prueba con otra.":
+    e.message==="formato"?"Este móvil no puede leer esa foto (suele pasar con fotos HEIC de iPhone). Haz una captura de pantalla de la foto y sube la captura, o mándatela por WhatsApp y súbela desde ahí.":
+    e.message||"No se ha podido abrir el archivo."}
   render();
+}
+function uploadError(e){
+  const code=e&&e.code||"";
+  if(round()!==1)return "La primera votación ya está cerrada.";
+  if(code==="permission-denied")return "Firebase no deja guardar el archivo (permission-denied). Hay que publicar las reglas nuevas de firestore.rules en Firebase → Firestore → Reglas.";
+  if(code==="unavailable"||!navigator.onLine)return "Sin conexión. Comprueba los datos o el wifi y vuelve a probar.";
+  if(code==="resource-exhausted")return "Firebase ha llegado al límite del plan gratis por hoy. Prueba mañana.";
+  return "No se ha podido subir ("+(code||e&&e.message||"error")+"). Inténtalo otra vez.";
 }
 async function uploadPending(){
   const p=S.pending;if(!p||S.upload||round()!==1)return;
@@ -819,7 +836,7 @@ async function uploadPending(){
     const meta=await store.putMedia(S.me,p.cat,{title:clean(p.title),type:p.type,blob:p.blob},x=>{S.upload.p=x;const b=$(".upbar span");if(b)b.style.width=x*100+"%";const t=$(".mine p");if(t)t.textContent=`Subiendo… ${Math.round(x*100)}%`});
     if(meta)urlCache.set(mediaKey(meta),p.url);
     S.myMedia[p.cat]=meta;S.pending=null;S.anim={sent:true};
-  }catch(e){console.error(e);S.status=round()!==1?"La primera votación ya está cerrada.":"No se ha podido subir. Inténtalo otra vez."}
+  }catch(e){console.error(e);S.status=uploadError(e)}
   S.upload=null;render();
 }
 async function removeMedia(c){
