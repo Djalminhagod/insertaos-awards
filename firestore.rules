@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Fechas en milisegundos. Si las cambias en index.html, cámbialas también aquí.
+    // Contador 1: fin de la votación (13/12/2026 23:59 hora de España)
+    function voteEnd()   { return timestamp.value(1797202740000); }
+    // Contador 2: empieza la gala y se pueden leer los votos (25/12/2026 23:59 hora de España)
+    function galaStart() { return timestamp.value(1798239540000); }
+    function isOpen()    { return request.time < voteEnd(); }
+    function galaOpen()  { return request.time >= galaStart(); }
+
+    // Solo pueden votar estos nombres (los mismos que "amigos" en index.html)
+    function validName(n) {
+      return n in ['Ruben','Diego','Chino','Leo','Aitor','Antelo','Gabi','Iago','Kike',
+                   'Ledo','Nion','Richi','Rizos','Samuelyru','Sergio','Loren','Fabian','Izan'];
+    }
+    function signedIn() { return request.auth != null; }
+    function owns(n)      { return signedIn() && get(/databases/$(database)/documents/voters/$(n)).data.uid == request.auth.uid; }
+    function ownsAfter(n) { return signedIn() && getAfter(/databases/$(database)/documents/voters/$(n)).data.uid == request.auth.uid; }
+
+    // Quién es quién: nombre -> dispositivo + PIN. Nadie puede leer el PIN de otro.
+    match /voters/{name} {
+      allow get: if signedIn() && resource.data.uid == request.auth.uid;
+      allow list, delete: if false;
+      // Reservar un nombre libre (solo mientras se vota)
+      allow create: if isOpen() && validName(name) && signedIn()
+        && request.resource.data.keys().hasOnly(['uid','pin'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.pin is string && request.resource.data.pin.matches('^[0-9]{4}$');
+      // Volver a entrar desde otro dispositivo: hay que saber el PIN
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid','pin'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.pin == resource.data.pin;
+    }
+
+    // Lista pública de quién ha entrado y cuántos premios ha votado (no QUÉ ha votado)
+    match /participants/{name} {
+      allow read: if true;
+      allow create: if isOpen() && validName(name) && ownsAfter(name)
+        && request.resource.data.keys().hasOnly(['votes','joinedAt'])
+        && request.resource.data.votes == 0;
+      allow update: if isOpen() && owns(name)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+        && request.resource.data.votes is int
+        && request.resource.data.votes >= 0 && request.resource.data.votes <= 16;
+      allow delete: if false;
+    }
+
+    // Papeletas: una por nombre. Solo tú ves la tuya; las de todos solo desde que empieza la gala.
+    // Nadie puede votarse a sí mismo: su nombre no puede aparecer en sus votos.
+    match /ballots/{name} {
+      allow get:  if owns(name) || galaOpen();
+      allow list: if galaOpen();
+      allow create, update: if isOpen() && validName(name) && owns(name)
+        && request.resource.data.keys().hasOnly(['votes','updatedAt'])
+        && request.resource.data.votes is map
+        && request.resource.data.votes.size() <= 16
+        && !(name in request.resource.data.votes.values())
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
