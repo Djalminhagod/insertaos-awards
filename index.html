@@ -13,9 +13,9 @@
    CONFIGURACIÓN — lo único que tienes que tocar
    ===================================================================== */
 window.CONFIG = {
-  // Contador 1: hasta aquí se puede votar (hora de España).
+  // Contador 1: fin de la PRIMERA votación (hora de España). Los 4 más votados de cada premio pasan a la final.
   votacionCierra: "2026-12-13T23:59:00+01:00",
-  // Contador 2: a partir de aquí se abre la gala y se ven los resultados.
+  // Contador 2: fin de la VOTACIÓN FINAL entre los finalistas y comienzo de la gala.
   // Si cambias alguna de las dos fechas, cámbiala también en firestore.rules
   galaEmpieza: "2026-12-25T23:59:00+01:00",
 
@@ -31,10 +31,9 @@ window.CONFIG = {
   amigos: ["Ruben","Diego","Chino","Leo","Aitor","Antelo","Gabi","Iago","Kike","Ledo","Nion","Richi","Rizos","Samuelyru","Sergio","Loren","Fabian","Izan"],
 
   // Opciones de los premios que no son a personas
+  // (Equipo, Fiesta y Personaje secundario no llevan lista: en la primera votación cada uno escribe lo suyo)
   videos:  [],
-  fotos:   [],
-  equipos: [],
-  fiestas: []
+  fotos:   []
 };
 </script>
 <style>
@@ -122,8 +121,8 @@ h2{font:900 clamp(1.9rem,6vw,2.6rem)/1 "Big Shoulders Display","Arial Narrow",sa
 .chip[aria-pressed="true"]{background:var(--chip-on);color:var(--chip-on-ink);border-color:var(--chip-on);font-weight:700}
 .chip[aria-pressed="true"]::before{content:"★ "}
 .chip:disabled{opacity:.55;cursor:not-allowed}
-.chip.just{animation:pick .5s cubic-bezier(.3,1.7,.5,1)}
-.chip.just::after{content:"";position:absolute;inset:-3px;border-radius:14px;border:2px solid var(--gold-hi);animation:ring .6s ease-out forwards;pointer-events:none}
+.just{animation:pick .5s cubic-bezier(.3,1.7,.5,1)}
+.just::after{content:"";position:absolute;inset:-3px;border-radius:14px;border:2px solid var(--gold-hi);animation:ring .6s ease-out forwards;pointer-events:none}
 @keyframes pick{0%{transform:scale(.88)}55%{transform:scale(1.1)}100%{transform:scale(1)}}
 @keyframes ring{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.3)}}
 .nav{display:flex;justify-content:space-between;gap:.6rem;margin-top:1.4rem}
@@ -131,6 +130,19 @@ h2{font:900 clamp(1.9rem,6vw,2.6rem)/1 "Big Shoulders Display","Arial Narrow",sa
 .slide-prev{animation:slidePrev .42s cubic-bezier(.2,.8,.2,1)}
 @keyframes slideNext{from{opacity:0;transform:translateX(60px) rotate(1deg)}to{opacity:1;transform:none}}
 @keyframes slidePrev{from{opacity:0;transform:translateX(-60px) rotate(-1deg)}to{opacity:1;transform:none}}
+
+/* Escribir respuesta libre */
+.free-row{display:flex;gap:.5rem;margin-top:1.2rem}
+.free{flex:1;min-width:0;font:600 1.15rem/1.2 "Barlow",sans-serif;padding:.75rem .9rem;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+.free:focus{border-color:var(--gold);outline:none}
+.answer{position:relative;display:inline-block;margin:.9rem 0 0;background:var(--chip-on);color:var(--chip-on-ink);border-radius:12px;padding:.55rem .95rem;font-weight:700}
+.answer::before{content:"★ "}
+.round-banner{border:1.5px solid var(--gold);border-radius:14px;padding:.9rem 1.1rem;margin:0 0 1rem;background:var(--surface)}
+.round-banner b{font:800 1.25rem/1.1 "Big Shoulders Display","Arial Narrow",sans-serif;display:block;color:var(--gold)}
+/* Lista de finalistas */
+.fin{padding:1rem 0;border-top:1px solid var(--line);animation:dropIn .5s ease-out backwards}
+.fin h3{font:800 1.5rem/1.05 "Big Shoulders Display","Arial Narrow",sans-serif;margin:0 0 .4rem}
+.fchip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:.3rem .85rem;margin:.3rem .35rem 0 0;font-weight:600}
 
 .ballot-list{list-style:none;padding:0;margin:1rem 0;display:grid}
 .ballot-list button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:1rem;background:none;border:0;border-bottom:1px solid var(--line);padding:.6rem .2rem;text-align:left}
@@ -233,6 +245,7 @@ h2{font:900 clamp(1.9rem,6vw,2.6rem)/1 "Big Shoulders Display","Arial Narrow",sa
 const C=window.CONFIG;
 const VOTE_END=new Date(C.votacionCierra).getTime();
 const GALA_START=new Date(C.galaEmpieza).getTime();
+// libre: en la primera votación se escribe la respuesta en vez de elegir de una lista
 const CATS=[
   {id:"nion",name:"Nion de oro"},
   {id:"cubatas",name:"Devorador de cubatas"},
@@ -247,27 +260,26 @@ const CATS=[
   {id:"video",name:"Vídeo del año",list:"videos"},
   {id:"foto",name:"Foto del año",list:"fotos"},
   {id:"cuevas",name:"Cuevas máximo"},
-  {id:"equipo",name:"Equipo del año",list:"equipos"},
-  {id:"fiesta",name:"Fiesta del año",list:"fiestas"},
-  {id:"secundario",name:"Mejor personaje secundario"}
+  {id:"equipo",name:"Equipo del año",libre:true},
+  {id:"fiesta",name:"Fiesta del año",libre:true},
+  {id:"secundario",name:"Mejor personaje secundario",libre:true}
 ];
 const N=CATS.length;
-const nominees=c=>(c.list?C[c.list]:C.amigos)||[];
-// A quien vota no le sale su propio nombre: nadie puede votarse a sí mismo
-const options=c=>nominees(c).filter(n=>c.list||n!==S.me);
+const FINALISTAS=4;
 const ME_KEY="insertaos-me",GALA_KEY="insertaos-gala";
-const draftKey=n=>"insertaos-draft-"+n;
+const draftKey=(r,n)=>`insertaos-draft${r}-${n}`;
 
 const params=new URLSearchParams(location.search);
 const DEMO=!C.firebase||!C.firebase.apiKey;
-// Modo prueba: ?cerrada simula la votación cerrada; ?gala simula que ya es la gala
-const forceGala=DEMO&&params.has("gala"),forceClosed=forceGala||(DEMO&&params.has("cerrada"));
-const closed=()=>forceClosed||Date.now()>=VOTE_END;
-const galaOpen=()=>forceGala||Date.now()>=GALA_START;
+// Modo prueba: ?final simula la votación final (13–25); ?gala simula que ya es la gala
+const forceGala=DEMO&&params.has("gala"),forceFinal=forceGala||(DEMO&&(params.has("final")||params.has("cerrada")));
+// 1 = primera votación · 2 = votación final entre los 4 más votados · 3 = gala
+const round=()=>forceGala||Date.now()>=GALA_START?3:forceFinal||Date.now()>=VOTE_END?2:1;
+const roundEnd=r=>r===1?VOTE_END:GALA_START;
 const fmt=t=>new Intl.DateTimeFormat("es-ES",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"}).format(t);
 
-const S={tab:galaOpen()?"gala":"votar",me:null,ballot:{},sent:{},step:0,ready:false,status:"",saving:false,participants:{},
-  pick:null,gateErr:"",gateBusy:false,
+const S={tab:round()===3?"gala":"votar",me:null,vr:1,ballot:{},sent:{},step:0,ready:false,status:"",saving:false,participants:{},
+  pick:null,gateErr:"",gateBusy:false,finalists:null,finState:"idle",
   results:null,resultsState:"idle",error:null,anim:{},
   g:{idx:0,phase:0,running:false,animP:-1,done:{}}};
 try{const g=JSON.parse(localStorage.getItem(GALA_KEY));if(g){S.g.idx=Math.min(+g.idx||0,N);S.g.done=g.done||{}}}catch(e){}
@@ -279,6 +291,53 @@ const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const same=(a,b)=>{const ka=Object.keys(a),kb=Object.keys(b);return ka.length===kb.length&&ka.every(k=>a[k]===b[k])};
 const unsent=()=>!same(S.ballot,S.sent);
+// "  la FIESTA de leo " y "La fiesta de Leo" cuentan como lo mismo
+const clean=s=>String(s||"").replace(/\s+/g," ").trim().slice(0,60);
+const norm=s=>clean(s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+
+const pool=c=>(c.list?C[c.list]:C.amigos)||[];
+// Lo que puede votar quien está dentro en la ronda actual (nunca a sí mismo)
+const options=c=>{
+  const l=S.vr===1?(c.libre?[]:pool(c)):((S.finalists&&S.finalists[c.id])||[]);
+  return l.filter(n=>norm(n)!==norm(S.me));
+};
+const votable=c=>S.vr===1&&c.libre?true:options(c).length>0;
+
+/* =====================================================================
+   Recuento: sirve para sacar los finalistas y para la gala
+   ===================================================================== */
+// valid = lista cerrada de opciones; null = respuestas escritas a mano
+function count(ballots,c,valid){
+  const t=new Map();
+  for(const {by,votes} of ballots){
+    let n=votes&&votes[c.id];if(typeof n!=="string")continue;
+    n=clean(n);if(!n||(by&&norm(n)===norm(by)))continue;
+    if(valid&&!valid.has(n))continue;
+    const k=valid?n:norm(n);const e=t.get(k)||{v:0,spell:{}};
+    e.v++;e.spell[n]=(e.spell[n]||0)+1;t.set(k,e);
+  }
+  // Para respuestas escritas se muestra la forma más repetida
+  return [...t.values()].map(e=>({n:Object.entries(e.spell).sort((a,b)=>b[1]-a[1]||/^[A-ZÁÉÍÓÚÑ]/.test(b[0])-/^[A-ZÁÉÍÓÚÑ]/.test(a[0])||a[0].localeCompare(b[0],"es"))[0][0],v:e.v}))
+    .sort((a,b)=>b.v-a.v||a.n.localeCompare(b.n,"es"));
+}
+// Los 4 más votados de la primera votación; si hay empate en el 4º puesto, pasan todos los empatados
+function pickFinalists(ballots){
+  const out={};
+  for(const c of CATS){
+    const rows=count(ballots,c,c.libre?null:new Set(pool(c)));
+    const cut=rows.length>FINALISTAS?rows[FINALISTAS-1].v:0;
+    out[c.id]=rows.filter(r=>r.v>=cut).map(r=>r.n).sort((a,b)=>a.localeCompare(b,"es")); // en orden alfabético: no da pistas
+  }
+  return out;
+}
+async function ensureFinalists(){
+  if(S.finalists)return S.finalists;
+  if(S.finState==="loading")return null;
+  S.finState="loading";
+  try{S.finalists=pickFinalists(await store.all(1));S.finState="done"}
+  catch(e){S.finState="error";console.error(e)}
+  return S.finalists;
+}
 
 /* =====================================================================
    Almacenamiento: Firebase, o modo prueba en el navegador
@@ -288,18 +347,28 @@ async function initStore(){
   if(DEMO){
     const J=k=>{try{return JSON.parse(lsGet(k))||{}}catch(e){return{}}};
     const W=(k,v)=>lsSet(k,JSON.stringify(v));
+    const BK=r=>r===2?"demo-ballots2":"demo-ballots";
+    // votos inventados, siempre los mismos, para probar
+    const rng=seed=>()=>{seed=(seed+0x6D2B79F5)|0;let t=Math.imul(seed^seed>>>15,1|seed);t=(t+Math.imul(t^t>>>7,61|t))^t;return((t^t>>>14)>>>0)/4294967296};
+    const FAKE={equipo:["Los Galácticos","los galacticos","Atlético Insertao","Real Cubata","Los del Barrio"],
+      fiesta:["Fiesta de Leo","fiesta de leo","Nochevieja","Fiestas del pueblo","La de la playa"],
+      secundario:["El primo de Kike","El camarero","La vecina","El del bar","el primo de kike"]};
     store={
       async claim(name,pin){const v=J("demo-voters");
         if(v[name]&&v[name]!==pin)throw new Error("pin");
         v[name]=pin;W("demo-voters",v);const p=J("demo-part");if(!p[name])p[name]={votes:0};W("demo-part",p);this.emitP();},
       async verify(name){return !!J("demo-voters")[name]},
-      async load(name){return J("demo-ballots")[name]||{}},
-      async save(name,votes){if(closed())throw new Error("cerrada");const b=J("demo-ballots");b[name]=votes;W("demo-ballots",b);
-        const p=J("demo-part");p[name]={votes:Object.keys(votes).length};W("demo-part",p);this.emitP();},
+      async load(name,r){return J(BK(r))[name]||{}},
+      async save(name,votes,r){if(round()!==r)throw new Error("cerrada");const b=J(BK(r));b[name]=votes;W(BK(r),b);
+        const p=J("demo-part");p[name]={...p[name],[r===2?"votes2":"votes"]:Object.keys(votes).length};W("demo-part",p);this.emitP();},
       watchParticipants(cb){this.cb=cb;this.emitP()},
       emitP(){this.cb&&this.cb(J("demo-part"))},
-      async all(){const out=Object.entries(J("demo-ballots")).map(([by,votes])=>({by,votes}));
-        for(let i=0;i<12;i++){const v={};for(const c of CATS){const l=nominees(c);if(l.length)v[c.id]=l[Math.floor(Math.random()**2*l.length)]}out.push({by:null,votes:v})}
+      async all(r){
+        const out=Object.entries(J(BK(r))).map(([by,votes])=>({by,votes}));
+        const R=rng(r*7919);
+        for(let i=0;i<12;i++){const v={};for(const c of CATS){
+          const l=r===1?(c.libre?FAKE[c.id]:pool(c)):(S.finalists&&S.finalists[c.id])||[];
+          if(l.length)v[c.id]=l[Math.floor(R()**2*l.length)]}out.push({by:null,votes:v})}
         return out;}
     };return;
   }
@@ -312,6 +381,7 @@ async function initStore(){
   const cred=await signInAnonymously(getAuth(app));
   const db=fs.getFirestore(app);const uid=cred.user.uid;
   const D=(c,id)=>fs.doc(db,c,id);
+  const BC=r=>r===2?"ballots2":"ballots";
   store={
     async claim(name,pin){
       try{ // nombre libre: lo reservas con tu PIN
@@ -324,41 +394,43 @@ async function initStore(){
       }
     },
     async verify(name){try{const s=await fs.getDoc(D("voters",name));return s.exists()&&s.data().uid===uid}catch(e){return false}},
-    async load(name){const s=await fs.getDoc(D("ballots",name));return s.exists()&&s.data().votes||{}},
-    async save(name,votes){
+    async load(name,r){const s=await fs.getDoc(D(BC(r),name));return s.exists()&&s.data().votes||{}},
+    async save(name,votes,r){
       const b=fs.writeBatch(db);
-      b.set(D("ballots",name),{votes,updatedAt:fs.serverTimestamp()});
-      b.update(D("participants",name),{votes:Object.keys(votes).length});
+      b.set(D(BC(r),name),{votes,updatedAt:fs.serverTimestamp()});
+      b.update(D("participants",name),{[r===2?"votes2":"votes"]:Object.keys(votes).length});
       await b.commit();
     },
     watchParticipants(cb){fs.onSnapshot(fs.collection(db,"participants"),q=>{const o={};q.forEach(d=>o[d.id]=d.data());cb(o)},()=>{})},
-    async all(){const q=await fs.getDocs(fs.collection(db,"ballots"));return q.docs.map(d=>({by:d.id,votes:d.data().votes||{}}))}
+    async all(r){const q=await fs.getDocs(fs.collection(db,BC(r)));return q.docs.map(d=>({by:d.id,votes:d.data().votes||{}}))}
   };
 }
 
 /* =====================================================================
    Los dos contadores
    ===================================================================== */
-const phaseKey=()=>galaOpen()?2:closed()?1:0;
 function renderClock(){
   const box=$("#clock");box.replaceChildren();
-  const p=phaseKey();
-  if(p===2){box.append(el("p",{class:"clock-cap",style:"margin:.6rem 0 0;font-size:1.1rem;color:#ffd977",text:"¡Que empiece la gala!"}));return}
-  const target=p===0?VOTE_END:GALA_START;
-  const left=Math.max(0,target-Date.now());
+  const r=round();
+  if(r===3){box.append(el("p",{class:"clock-cap",style:"margin:.6rem 0 0;font-size:1.1rem;color:#ffd977",text:"¡Que empiece la gala!"}));return}
+  const left=Math.max(0,roundEnd(r)-Date.now());
   const d=Math.floor(left/864e5),h=Math.floor(left/36e5)%24,m=Math.floor(left/6e4)%60,s=Math.floor(left/1e3)%60;
   const u=(n,l)=>el("div",{},String(n).padStart(2,"0"),el("small",{text:l}));
-  box.append(el("p",{class:"clock-cap",text:p===0?"La votación cierra en":"Votación cerrada · La gala empieza en"}),
+  box.append(el("p",{class:"clock-cap",text:r===1?"La primera votación cierra en":"Votación final · La gala empieza en"}),
     el("div",{class:"clock"},u(d,"días"),u(h,"horas"),u(m,"min"),u(s,"seg")),
-    p===0?el("p",{class:"clock-next"},"Gala: ",el("b",{text:fmt(GALA_START)})):null);
+    r===1?el("p",{class:"clock-next"},"Luego, votación final entre los 4 más votados hasta el ",el("b",{text:fmt(GALA_START)})):null);
 }
-let lastPhase=phaseKey();
-setInterval(()=>{
+let lastRound=round();
+setInterval(async()=>{
   renderClock();
-  const p=phaseKey();
-  if(p!==lastPhase){lastPhase=p;if(p===2&&!S.g.running){S.tab="gala";render();loadResults()}else if(!S.g.running)render()}
+  const r=round();
+  if(r!==lastRound&&!S.g.running){
+    lastRound=r;
+    if(S.me)await enter(S.me);
+    if(r===3){S.tab="gala";render();loadResults()}else render();
+  }
   // Por si alguien se queda con cambios sin enviar: se envían solos en el último minuto
-  if(S.me&&!closed()&&!S.saving&&unsent()&&Object.keys(S.ballot).length&&VOTE_END-Date.now()<60e3)send();
+  if(S.me&&S.vr===r&&r<3&&!S.saving&&unsent()&&Object.keys(S.ballot).length&&roundEnd(r)-Date.now()<60e3)send();
 },1000);
 
 /* =====================================================================
@@ -381,9 +453,11 @@ function render(){
    ===================================================================== */
 function renderGate(m){
   if(!S.ready){m.append(el("p",{class:"notice",text:"Cargando…"}));return}
+  const r=round();
   m.append(el("h2",{text:"¿Quién eres?"}));
-  if(closed()){m.append(el("p",{class:"lede",text:"La votación ya ha terminado. Puedes entrar con tu nombre y tu PIN para ver lo que votaste."}))}
-  else m.append(el("p",{class:"lede",text:"Elige tu nombre y ponle un PIN de 4 números. Cada nombre solo vota una vez, y con el PIN puedes volver a entrar desde otro móvil para cambiar tu voto."}));
+  m.append(el("p",{class:"lede",text:r===3?
+    "Las votaciones ya han terminado. Puedes entrar con tu nombre y tu PIN para ver lo que votaste.":
+    "Elige tu nombre y ponle un PIN de 4 números. Cada nombre solo vota una vez, y con el PIN puedes volver a entrar desde otro móvil para cambiar tu voto."}));
   const pin=el("input",{class:"pin",id:"pin",type:"password",inputmode:"numeric",autocomplete:"off",maxlength:"4",pattern:"[0-9]{4}","aria-label":"PIN de 4 números",placeholder:"····"});
   const names=el("div",{class:"names",role:"group","aria-label":"Tu nombre"},
     C.amigos.map(n=>{const taken=!!S.participants[n];
@@ -393,7 +467,7 @@ function renderGate(m){
     const v=pin.value.trim();
     if(!S.pick){S.gateErr="Elige tu nombre.";render();return}
     if(!/^\d{4}$/.test(v)){S.gateErr="El PIN tiene que ser de 4 números.";render();$("#pin").focus();return}
-    if(closed()&&!S.participants[S.pick]){S.gateErr="Ese nombre no votó y la votación ya está cerrada.";render();return}
+    if(round()===3&&!S.participants[S.pick]){S.gateErr="Ese nombre no votó y las votaciones ya están cerradas.";render();return}
     S.gateBusy=true;S.gateErr="";render();
     try{await store.claim(S.pick,v);await enter(S.pick)}
     catch(e){S.gateErr=S.participants[S.pick]?`${S.pick} ya está dentro y ese PIN no es el suyo. Si eres tú, pon tu PIN.`:"No se ha podido entrar. Inténtalo otra vez.";}
@@ -407,13 +481,18 @@ function renderGate(m){
     S.gateErr?el("p",{class:"err",role:"alert",text:S.gateErr}):null,
     S.pick&&!S.participants[S.pick]?el("p",{class:"hint",text:"Apúntate el PIN: no se puede recuperar."}):null));
 }
-const firstOpen=()=>{const i=CATS.findIndex(c=>!S.ballot[c.id]&&options(c).length);return i<0?N:i};
+const firstOpen=()=>{const i=CATS.findIndex(c=>!S.ballot[c.id]&&votable(c));return i<0?N:i};
 async function enter(name){
+  const r=round();
   S.me=name;lsSet(ME_KEY,name);
-  S.sent=await store.load(name)||{};
-  let d=null;try{d=JSON.parse(lsGet(draftKey(name)))}catch(e){}
-  S.ballot=d&&typeof d==="object"&&!closed()?d:{...S.sent};
-  for(const c of CATS)if(!c.list&&S.ballot[c.id]===name)delete S.ballot[c.id]; // por si quedaba un voto a sí mismo
+  S.vr=r===1?1:2; // en la gala se enseña tu voto de la final
+  if(S.vr===2&&!(await ensureFinalists()))throw new Error("finalistas");
+  S.sent=await store.load(name,S.vr)||{};
+  let d=null;if(r<3)try{d=JSON.parse(lsGet(draftKey(S.vr,name)))}catch(e){}
+  S.ballot=d&&typeof d==="object"?d:{...S.sent};
+  // fuera votos a uno mismo, y en la final, votos a quien no es finalista
+  for(const c of CATS){const v=S.ballot[c.id];
+    if(typeof v!=="string"||norm(v)===norm(name)||(S.vr===2&&!options(c).includes(v)))delete S.ballot[c.id]}
   S.step=firstOpen();S.pick=null;S.status="";
 }
 function leave(){S.me=null;lsSet(ME_KEY,null);S.ballot={};S.sent={};S.status="";render()}
@@ -422,38 +501,53 @@ function leave(){S.me=null;lsSet(ME_KEY,null);S.ballot={};S.sent={};S.status="";
    Votar: un premio por pantalla, y al final se envía
    ===================================================================== */
 function whoVoted(){
-  const done=C.amigos.filter(n=>(S.participants[n]&&S.participants[n].votes)>0).length;
+  const f=S.vr===2?"votes2":"votes";
+  const done=C.amigos.filter(n=>(S.participants[n]&&S.participants[n][f])>0).length;
   return el("details",{class:"who-voted",id:"who"},
     el("summary",{text:`Han enviado su voto ${done} de ${C.amigos.length}`}),
-    el("div",{class:"tags"},C.amigos.map(n=>{const p=S.participants[n];const v=p?p.votes||0:0;
+    el("div",{class:"tags"},C.amigos.map(n=>{const p=S.participants[n];const v=p?p[f]||0:0;
       return el("span",{class:"tag"+(v>=N?" done":v>0?" half":""),title:v?`${v} de ${N} premios`:"Sin enviar",text:n+(v>0&&v<N?` ${v}/${N}`:"")})})));
 }
 function renderVote(m){
-  m.append(el("div",{class:"me"},el("span",{},"Votando como ",el("strong",{text:S.me})),el("button",{class:"linkish",text:"No soy yo",onclick:leave})));
-  m.append(whoVoted());
-  if(closed()){
-    m.append(el("h2",{text:"Tu papeleta"}),el("p",{class:"lede",text:`La votación está cerrada y los votos están guardados bajo llave. Se revelan en la gala (${fmt(GALA_START)}).`}));
+  const r=round();
+  m.append(el("div",{class:"me"},el("span",{},(r===3?"Has entrado como ":"Votando como "),el("strong",{text:S.me})),el("button",{class:"linkish",text:"No soy yo",onclick:leave})));
+  if(r===3){
+    m.append(el("h2",{text:"Tu voto en la final"}),el("p",{class:"lede",text:"Las votaciones han terminado. Los resultados, en la pestaña Gala."}));
     m.append(el("section",{class:"card"},ballotList(true)));
     return;
   }
+  m.append(whoVoted());
+  if(S.vr===2)m.append(el("div",{class:"round-banner"},el("b",{text:"Votación final"}),
+    `Ya están los finalistas: los ${FINALISTAS} más votados de cada premio. Vota otra vez entre ellos hasta el ${fmt(GALA_START)}.`));
   const done=CATS.filter(c=>S.ballot[c.id]).length;
   m.append(el("nav",{class:"dots","aria-label":"Premios"},
     CATS.map((c,i)=>el("button",{class:"dot"+(S.ballot[c.id]?" on":""),"aria-current":S.step===i?"step":false,title:c.name,"aria-label":c.name,text:String(i+1),onclick:()=>go(i)})),
     el("button",{class:"dot end"+(done===N?" on":""),"aria-current":S.step===N?"step":false,text:"Enviar",onclick:()=>go(N)})));
   const slide=S.anim.slide?" slide-"+S.anim.slide:"";
   if(S.step<N){
-    const c=CATS[S.step],list=options(c),pick=S.ballot[c.id];
-    m.append(el("section",{class:"card"+slide,"aria-label":c.name},
-      el("p",{class:"kicker",text:`Premio ${S.step+1} de ${N}`}),
-      el("h3",{text:c.name}),c.desc?el("p",{class:"desc",text:c.desc}):null,
-      list.length?el("div",{class:"chips"},list.map(n=>el("button",{
+    const c=CATS[S.step],pick=S.ballot[c.id];
+    const kick=(S.vr===2?"Finalistas · ":"")+`Premio ${S.step+1} de ${N}`;
+    let body;
+    if(S.vr===1&&c.libre){ // escribir la respuesta
+      const inp=el("input",{class:"free",id:"free",type:"text",maxlength:"60",autocomplete:"off","data-cat":c.id,"aria-label":"Tu respuesta",placeholder:"Escríbelo aquí…",value:pick||""});
+      inp.addEventListener("keydown",e=>{if(e.key==="Enter")writeIn(c.id,inp.value)});
+      body=[el("div",{class:"free-row"},inp,el("button",{class:"btn",text:pick?"Cambiar":"Guardar",onclick:()=>writeIn(c.id,inp.value)})),
+        pick?el("div",{},el("span",{class:"answer"+(S.anim.picked===c.id+"|"?" just":""),text:pick})):
+          el("p",{class:"hint",style:"margin-top:.6rem",text:"Escribe lo que quieras. Las 4 respuestas más repetidas pasan a la votación final."})];
+    }else{
+      const list=options(c);
+      body=list.length?el("div",{class:"chips"},list.map(n=>el("button",{
         class:"chip"+(S.anim.picked===c.id+"|"+n?" just":""),"aria-pressed":String(pick===n),text:n,onclick:()=>vote(c.id,n)}))):
-        el("p",{class:"empty",text:"Aún no hay nominados en este premio."}),
+        el("p",{class:"empty",text:S.vr===2?"No hay finalistas en este premio.":"Aún no hay nominados en este premio."});
+    }
+    m.append(el("section",{class:"card"+slide,"aria-label":c.name},
+      el("p",{class:"kicker",text:kick}),el("h3",{text:c.name}),c.desc?el("p",{class:"desc",text:c.desc}):null,
+      body,S.status?el("p",{class:"err",role:"alert",style:"margin-top:.7rem",text:S.status}):null,
       el("div",{class:"nav"},
         el("button",{class:"btn ghost",disabled:S.step===0,text:"← Anterior",onclick:()=>go(S.step-1)}),
         el("button",{class:"btn",text:S.step===N-1?"Revisar y enviar →":"Siguiente →",onclick:()=>go(S.step+1)}))));
   }else{
-    const missing=CATS.filter(c=>!S.ballot[c.id]&&options(c).length).length;
+    const missing=CATS.filter(c=>!S.ballot[c.id]&&votable(c)).length;
     const hasSent=Object.keys(S.sent).length>0,changed=unsent();
     m.append(el("section",{class:"card"+slide},
       el("p",{class:"kicker",text:"Último paso"}),el("h3",{text:"Revisa y envía"}),
@@ -465,39 +559,53 @@ function renderVote(m){
         el("button",{class:"btn send",disabled:S.saving||!changed||!Object.keys(S.ballot).length,
           text:S.saving?"Enviando…":!hasSent?"Enviar mis votos":changed?"Enviar cambios":"Enviado ✓",onclick:send}),
         S.status?el("p",{class:"err",role:"alert",text:S.status}):null,
-        el("p",{class:"hint",text:`Puedes cambiar y volver a enviar hasta el ${fmt(VOTE_END)}. Nadie ve lo que votas.`})),
+        el("p",{class:"hint",text:`Puedes cambiar y volver a enviar hasta el ${fmt(roundEnd(S.vr))}. Nadie ve lo que votas.`})),
       el("div",{class:"nav"},el("button",{class:"btn ghost",text:"← Anterior",onclick:()=>go(N-1)}))));
   }
 }
 function ballotList(readOnly){
   return el("ol",{class:"ballot-list"},CATS.map((c,i)=>{const v=S.ballot[c.id];
     return el("li",{},el("button",{disabled:readOnly,onclick:()=>go(i)},el("span",{text:c.name}),
-      el("span",{class:"v"+(v?"":" none"),text:v||(options(c).length?"Sin votar":"Sin nominados")})))}));
+      el("span",{class:"v"+(v?"":" none"),text:v||(votable(c)?"Sin votar":"Sin opciones")})))}));
 }
 let advance=null;
 function go(i){
   clearTimeout(advance);
+  const f=$("#free");if(f&&clean(f.value)!==(S.ballot[f.dataset.cat]||""))if(!writeIn(f.dataset.cat,f.value,true))return;
   i=Math.max(0,Math.min(N,i));if(i===S.step)return;
-  S.anim={slide:i>S.step?"next":"prev"};S.step=i;render();
+  S.anim={slide:i>S.step?"next":"prev"};S.step=i;S.status="";render();
   const c=$(".card");if(c&&c.getBoundingClientRect().top<0)c.scrollIntoView({block:"start",behavior:"smooth"});
 }
+const draft=()=>lsSet(draftKey(S.vr,S.me),JSON.stringify(S.ballot));
 function vote(cat,name){
-  if(closed()||!S.me)return;
-  if(!CATS.find(c=>c.id===cat).list&&name===S.me)return; // no puedes votarte a ti mismo
+  if(round()!==S.vr||!S.me)return;
+  if(norm(name)===norm(S.me))return; // no puedes votarte a ti mismo
   const was=S.ballot[cat];
   if(was===name)delete S.ballot[cat];else S.ballot[cat]=name;
-  lsSet(draftKey(S.me),JSON.stringify(S.ballot));
-  S.anim={picked:cat+"|"+name};S.status="";render();
+  draft();S.anim={picked:cat+"|"+name};S.status="";render();
   clearTimeout(advance);
   if(!was&&S.ballot[cat]){const at=S.step;advance=setTimeout(()=>{if(S.step===at&&S.me)go(at+1)},700)}
 }
+// Respuesta escrita. Devuelve false si no vale (y no deja avanzar)
+function writeIn(cat,text,quiet){
+  if(round()!==S.vr||!S.me)return true;
+  const t=clean(text),was=S.ballot[cat];
+  if(t&&norm(t)===norm(S.me)){S.status="No puedes votarte a ti mismo.";render();return false}
+  if(t)S.ballot[cat]=t;else delete S.ballot[cat];
+  draft();S.status="";
+  if(quiet)return true;
+  S.anim={picked:cat+"|"};render();
+  clearTimeout(advance);
+  if(!was&&t){const at=S.step;advance=setTimeout(()=>{if(S.step===at&&S.me)go(at+1)},900)}
+  return true;
+}
 async function send(){
-  if(S.saving||closed()||!S.me)return;
+  if(S.saving||round()!==S.vr||!S.me)return;
   S.saving=true;S.status="";render();
   const votes={...S.ballot};
-  try{await store.save(S.me,votes);S.sent=votes;S.anim={sent:true}}
+  try{await store.save(S.me,votes,S.vr);S.sent=votes;S.anim={sent:true}}
   catch(e){
-    if(closed())S.status="La votación ya está cerrada.";
+    if(round()!==S.vr)S.status="Esta votación ya está cerrada.";
     else if(!(await store.verify(S.me))){S.saving=false;alert("Alguien ha entrado como "+S.me+" desde otro dispositivo con tu PIN. Vuelve a entrar.");leave();return}
     else S.status="No se ha podido enviar. Inténtalo otra vez.";
   }
@@ -508,14 +616,16 @@ async function send(){
    Gala: premio a premio, con podio y papelera
    ===================================================================== */
 async function loadResults(){
-  if(!galaOpen()||!store||S.resultsState==="loading"||S.resultsState==="done")return;
+  const r=round();
+  if(r===2&&!S.finalists&&S.finState!=="loading"){await ensureFinalists();if(S.tab==="gala")render();return}
+  if(r!==3||!store||S.resultsState==="loading"||S.resultsState==="done")return;
   S.resultsState="loading";render();
   try{
-    const ballots=await store.all();const t={};
-    for(const c of CATS){const valid=new Set(nominees(c));t[c.id]={};
-      for(const {by,votes:b} of ballots){const n=b&&b[c.id];if(typeof n==="string"&&valid.has(n)&&(c.list||n!==by))t[c.id][n]=(t[c.id][n]||0)+1}}
+    const fin=await ensureFinalists();if(!fin)throw new Error("finalistas");
+    const ballots=await store.all(2);const t={};
+    for(const c of CATS){t[c.id]={};for(const x of count(ballots,c,new Set(fin[c.id]||[])))t[c.id][x.n]=x.v}
     S.results={tally:t,voters:ballots.filter(b=>b.votes&&Object.keys(b.votes).length).length};S.resultsState="done";
-  }catch(e){S.resultsState="error"}
+  }catch(e){S.resultsState="error";console.error(e)}
   render();
 }
 // Puestos 1º–4º; los empatados comparten puesto
@@ -561,14 +671,22 @@ function gotoAward(i){
   S.anim={slide:i>S.g.idx?"next":"prev"};S.g.idx=Math.max(0,Math.min(N,i));S.g.phase=0;saveGala();render();
   const h=$(".g-head");if(h&&h.getBoundingClientRect().top<0)h.scrollIntoView({block:"start",behavior:"smooth"});
 }
+function renderFinalists(m){
+  m.append(el("h2",{text:"Los finalistas"}));
+  m.append(el("p",{class:"lede",text:`Los ${FINALISTAS} más votados de cada premio en la primera votación, en orden alfabético. Ahora se vota entre ellos hasta el ${fmt(GALA_START)}, y ahí empieza la gala.`}));
+  if(!S.finalists){m.append(el("p",{class:"notice",text:S.finState==="error"?"No se han podido cargar los finalistas. Recarga la página en un momento.":"Contando la primera votación…"}));return}
+  CATS.forEach((c,k)=>{const l=S.finalists[c.id]||[];
+    m.append(el("section",{class:"fin",style:`animation-delay:${k*.06}s`},el("h3",{text:c.name}),
+      l.length?el("div",{},l.map(n=>el("span",{class:"fchip",text:n}))):el("p",{class:"empty",style:"margin:0",text:"Nadie votó en este premio."})))});
+}
 function renderGala(m){
-  if(!galaOpen()){
+  const r0=round();
+  if(r0===1){
     m.append(el("h2",{text:"La gala"}));
-    m.append(el("p",{class:"lede",text:closed()?
-      `La votación está cerrada y los votos están guardados bajo llave. Nadie puede verlos, ni el organizador: se revelan aquí el ${fmt(GALA_START)}.`:
-      `Primero se vota (hasta el ${fmt(VOTE_END)}). Luego los votos se guardan bajo llave y se revelan aquí, premio a premio, el ${fmt(GALA_START)}.`}));
+    m.append(el("p",{class:"lede",text:`Primero se vota libremente hasta el ${fmt(VOTE_END)}. Entonces salen aquí los ${FINALISTAS} más votados de cada premio y se vota entre ellos hasta el ${fmt(GALA_START)}. Esos votos se guardan bajo llave y se revelan aquí, premio a premio, en la gala.`}));
     return;
   }
+  if(r0===2)return renderFinalists(m);
   if(S.resultsState!=="done"&&S.resultsState!=="error"){m.append(el("p",{class:"notice",text:"Contando los votos…"}));if(S.resultsState==="idle")loadResults();return}
   if(S.resultsState==="error"){m.append(el("p",{class:"notice",text:"No se han podido cargar los resultados. Recarga la página en un momento."}));return}
   const slide=S.anim.slide?" slide-"+S.anim.slide:"";
@@ -576,7 +694,7 @@ function renderGala(m){
 
   if(i>=N){ // Fin: palmarés
     m.append(el("section",{class:"card"+slide},
-      el("p",{class:"kicker",text:`${r.voters} ${r.voters===1?"persona ha votado":"personas han votado"}`}),
+      el("p",{class:"kicker",text:`${r.voters} ${r.voters===1?"persona ha votado":"personas han votado"} en la final`}),
       el("h3",{text:"Palmarés"}),
       el("ol",{class:"palmares"},CATS.map((c,k)=>{const pl=places(r.tally[c.id]);
         return el("li",{style:`animation-delay:${k*.08}s`},el("span",{text:c.name}),el("span",{class:"v",text:pl.length?join(pl[0].names):"—"}))})),
@@ -652,7 +770,7 @@ try{
   else lsSet(ME_KEY,null);
   S.ready=true;
 }catch(e){S.error=DEMO?"":"Revisa la configuración de Firebase y que la autenticación anónima esté activada.";console.error(e)}
-render();if(S.tab==="gala")loadResults();
+render();if(S.tab==="gala"||round()===2)loadResults();
 </script>
 </body>
 </html>

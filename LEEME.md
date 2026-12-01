@@ -29,16 +29,21 @@ La `apiKey` de Firebase no es secreta: está pensada para ir en la web. Lo que p
 - Con su PIN, cada uno puede volver a entrar desde otro móvil y cambiar su voto hasta el cierre.
 - El PIN no se puede recuperar. Si alguien lo olvida, se borra su nombre en Firebase (Firestore → `voters` → su nombre) y vuelve a entrar.
 - En la pestaña Votar todos ven **quién ha votado** y cuántos premios lleva cada uno, pero no **qué** ha votado.
-- Si alguien te dice "yo no he votado" y aparece como que sí, alguien ha cogido su nombre: borra en Firestore su documento de `voters`, `participants` y `ballots` y que entre él.
+- Si alguien te dice "yo no he votado" y aparece como que sí, alguien ha cogido su nombre: borra en Firestore su documento de `voters`, `participants`, `ballots` y `ballots2` y que entre él.
 
-## Los dos contadores
+## Las dos votaciones
 
-1. **Votación** hasta el **13 de diciembre a las 23:59**. Se vota premio a premio (uno por pantalla) y al final, en "Revisar y enviar", se pulsa **Enviar mis votos**. Se puede cambiar y reenviar hasta el cierre. Si alguien deja cambios sin enviar con la web abierta, se envían solos en el último minuto.
-2. **Gala** el **25 de diciembre a las 23:59**. Entre las dos fechas los votos están guardados bajo llave: no se puede votar ni verlos.
+1. **Primera votación**, hasta el **13 de diciembre a las 23:59**. Se vota premio a premio (uno por pantalla) a cualquiera de la lista. En los tres últimos premios (**Equipo del año, Fiesta del año y Mejor personaje secundario**) no hay lista: cada uno **escribe** su respuesta. Al final, en "Revisar y enviar", se pulsa **Enviar mis votos**.
+2. **Votación final**, del 13 al **25 de diciembre a las 23:59**. Pasan a la final los **4 más votados de cada premio** (también en los premios escritos). Si hay empate en el 4º puesto, pasan todos los empatados. Los finalistas salen en la pestaña Gala, en orden alfabético, y se vuelve a votar entre ellos.
+3. **Gala**, desde el 25 a las 23:59, con los resultados de la votación final.
+
+En las dos votaciones se puede cambiar y reenviar hasta el cierre. Si alguien deja cambios sin enviar con la web abierta, se envían solos en el último minuto.
+
+En los premios escritos, las respuestas que solo cambian en mayúsculas, tildes o espacios cuentan como la misma ("Fiesta de Leo" = "fiesta de léo"). Si alguien lo escribe distinto ("Fiesta Leo"), cuenta aparte.
 
 ## Gala sin spoilers
 
-- Antes de que empiece la gala, la base de datos **no deja leer ningún voto**, ni a ti. No hay manera de ver resultados antes de tiempo.
+- Los votos de la **final** no se pueden leer hasta que empieza la gala, ni siquiera tú. Los de la **primera votación** sí se pueden leer desde el 13, porque cada móvil los necesita para calcular los finalistas. La web no los enseña, pero alguien que sepa de Firebase podría verlos.
 - Los premios salen **de uno en uno**. En cada sobre: el 4º aparece y se cae a la papelera, luego suben al podio el 3º y el 2º, redoble, y el ganador con confeti. Después, "Siguiente premio". Al final sale el palmarés completo.
 - Los empatados comparten puesto.
 
@@ -49,10 +54,10 @@ La `apiKey` de Firebase no es secreta: está pensada para ir en la web. Lo que p
 
 ## Cambiar cosas
 
-Todo está en el bloque `CONFIGURACIÓN` al principio de `index.html`: las dos fechas (`votacionCierra` y `galaEmpieza`), amigos y listas de vídeos, fotos, equipos y fiestas.
+Todo está en el bloque `CONFIGURACIÓN` al principio de `index.html`: las dos fechas (`votacionCierra` y `galaEmpieza`), amigos y listas de vídeos y fotos.
 
 Si cambias alguna **fecha** o la lista de **amigos**, cámbialas también en `firestore.rules` (la fecha va en milisegundos) y vuelve a publicar las reglas en Firebase.
 
 ## Probar sin Firebase
 
-Abre `index.html` con la configuración de Firebase vacía: funciona en modo prueba. Añade `?cerrada` al final de la URL para ver cómo queda entre los dos contadores, o `?gala` para ver la gala con votos inventados.
+Abre `index.html` con la configuración de Firebase vacía: funciona en modo prueba. Añade `?final` al final de la URL para ver la votación final con votos inventados, o `?gala` para ver la gala con votos inventados.

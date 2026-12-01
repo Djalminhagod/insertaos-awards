@@ -3,11 +3,13 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Fechas en milisegundos. Si las cambias en index.html, cámbialas también aquí.
-    // Contador 1: fin de la votación (13/12/2026 23:59 hora de España)
+    // Contador 1: fin de la primera votación (13/12/2026 23:59 hora de España)
     function voteEnd()   { return timestamp.value(1797202740000); }
-    // Contador 2: empieza la gala y se pueden leer los votos (25/12/2026 23:59 hora de España)
+    // Contador 2: fin de la votación final y empieza la gala (25/12/2026 23:59 hora de España)
     function galaStart() { return timestamp.value(1798239540000); }
-    function isOpen()    { return request.time < voteEnd(); }
+    function round1()    { return request.time < voteEnd(); }
+    function round2()    { return request.time >= voteEnd() && request.time < galaStart(); }
+    function canJoin()   { return request.time < galaStart(); }
     function galaOpen()  { return request.time >= galaStart(); }
 
     // Solo pueden votar estos nombres (los mismos que "amigos" en index.html)
@@ -19,12 +21,27 @@ service cloud.firestore {
     function owns(n)      { return signedIn() && get(/databases/$(database)/documents/voters/$(n)).data.uid == request.auth.uid; }
     function ownsAfter(n) { return signedIn() && getAfter(/databases/$(database)/documents/voters/$(n)).data.uid == request.auth.uid; }
 
+    // Una papeleta válida: solo votos (máx. 16 premios) y nadie se vota a sí mismo
+    function validBallot(name) {
+      return validName(name) && owns(name)
+        && request.resource.data.keys().hasOnly(['votes','updatedAt'])
+        && request.resource.data.votes is map
+        && request.resource.data.votes.size() <= 16
+        && !(name in request.resource.data.votes.values())
+        && request.resource.data.updatedAt == request.time;
+    }
+    function countOk(f) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([f])
+        && request.resource.data[f] is int
+        && request.resource.data[f] >= 0 && request.resource.data[f] <= 16;
+    }
+
     // Quién es quién: nombre -> dispositivo + PIN. Nadie puede leer el PIN de otro.
     match /voters/{name} {
       allow get: if signedIn() && resource.data.uid == request.auth.uid;
       allow list, delete: if false;
-      // Reservar un nombre libre (solo mientras se vota)
-      allow create: if isOpen() && validName(name) && signedIn()
+      // Reservar un nombre libre (en cualquiera de las dos votaciones)
+      allow create: if canJoin() && validName(name) && signedIn()
         && request.resource.data.keys().hasOnly(['uid','pin'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.pin is string && request.resource.data.pin.matches('^[0-9]{4}$');
@@ -35,30 +52,30 @@ service cloud.firestore {
         && request.resource.data.pin == resource.data.pin;
     }
 
-    // Lista pública de quién ha entrado y cuántos premios ha votado (no QUÉ ha votado)
+    // Lista pública de quién ha entrado y cuántos premios ha votado en cada ronda (no QUÉ ha votado)
     match /participants/{name} {
       allow read: if true;
-      allow create: if isOpen() && validName(name) && ownsAfter(name)
+      allow create: if canJoin() && validName(name) && ownsAfter(name)
         && request.resource.data.keys().hasOnly(['votes','joinedAt'])
         && request.resource.data.votes == 0;
-      allow update: if isOpen() && owns(name)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
-        && request.resource.data.votes is int
-        && request.resource.data.votes >= 0 && request.resource.data.votes <= 16;
+      allow update: if owns(name) && ((round1() && countOk('votes')) || (round2() && countOk('votes2')));
       allow delete: if false;
     }
 
-    // Papeletas: una por nombre. Solo tú ves la tuya; las de todos solo desde que empieza la gala.
-    // Nadie puede votarse a sí mismo: su nombre no puede aparecer en sus votos.
+    // Primera votación. Se vota hasta el contador 1. Después todos pueden leerla,
+    // porque cada móvil calcula con ella los 4 finalistas de cada premio.
     match /ballots/{name} {
+      allow get:  if owns(name) || !round1();
+      allow list: if !round1();
+      allow create, update: if round1() && validBallot(name);
+      allow delete: if false;
+    }
+
+    // Votación final entre los finalistas. Nadie la ve hasta la gala.
+    match /ballots2/{name} {
       allow get:  if owns(name) || galaOpen();
       allow list: if galaOpen();
-      allow create, update: if isOpen() && validName(name) && owns(name)
-        && request.resource.data.keys().hasOnly(['votes','updatedAt'])
-        && request.resource.data.votes is map
-        && request.resource.data.votes.size() <= 16
-        && !(name in request.resource.data.votes.values())
-        && request.resource.data.updatedAt == request.time;
+      allow create, update: if round2() && validBallot(name);
       allow delete: if false;
     }
 
