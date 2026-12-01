@@ -139,6 +139,27 @@ h2{font:900 clamp(1.9rem,6vw,2.6rem)/1 "Big Shoulders Display","Arial Narrow",sa
 .answer::before{content:"★ "}
 .round-banner{border:1.5px solid var(--gold);border-radius:14px;padding:.9rem 1.1rem;margin:0 0 1rem;background:var(--surface)}
 .round-banner b{font:800 1.25rem/1.1 "Big Shoulders Display","Arial Narrow",sans-serif;display:block;color:var(--gold)}
+/* Fotos y vídeos */
+.drop{position:relative;display:grid;place-items:center;gap:.35rem;border:2px dashed var(--line);border-radius:14px;padding:1.5rem 1rem;margin-top:1.2rem;text-align:center;cursor:pointer;color:var(--ink);transition:border-color .2s,background .2s;flex:1}
+.drop:hover{border-color:var(--gold);background:var(--chip)}
+.drop b{font:800 1.3rem/1.1 "Big Shoulders Display","Arial Narrow",sans-serif}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.media{position:relative;background:#0b1220;border-radius:12px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center;color:#a3a9bb}
+.media img,.media video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.media .load{background:none;border:1.5px solid #e6b84a;color:#ffd977;border-radius:999px;padding:.55rem 1.1rem;font-weight:600}
+.media .hint{color:#a3a9bb;padding:1rem;text-align:center}
+.media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.9rem;margin-top:1.2rem}
+.tile{display:grid;gap:.4rem;align-content:start;padding:.5rem;border:1.5px solid var(--line);border-radius:14px;background:var(--bg);transition:border-color .2s,box-shadow .2s}
+.tile.on{border-color:var(--gold);box-shadow:0 0 0 3px rgba(200,149,31,.3)}
+.tile .t{font-weight:600}
+.tile .by{font-size:.85rem;color:var(--muted)}
+.tile .chip{text-align:center}
+.mine{display:grid;gap:.7rem;margin-top:1.2rem}
+.mine .drop{margin-top:0;padding:.8rem}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:stretch}
+.upbar{height:10px;background:var(--chip);border-radius:5px;overflow:hidden}
+.upbar span{display:block;height:100%;background:var(--gold);transition:width .25s}
+.win-media{margin-top:1rem;display:grid;gap:.8rem}
 /* Lista de finalistas */
 .fin{padding:1rem 0;border-top:1px solid var(--line);animation:dropIn .5s ease-out backwards}
 .fin h3{font:800 1.5rem/1.05 "Big Shoulders Display","Arial Narrow",sans-serif;margin:0 0 .4rem}
@@ -246,6 +267,7 @@ const C=window.CONFIG;
 const VOTE_END=new Date(C.votacionCierra).getTime();
 const GALA_START=new Date(C.galaEmpieza).getTime();
 // libre: en la primera votación se escribe la respuesta en vez de elegir de una lista
+// media: en la primera votación cada uno manda su foto / vídeo; desde el contador 1 se ven todos y se votan
 const CATS=[
   {id:"nion",name:"Nion de oro"},
   {id:"cubatas",name:"Devorador de cubatas"},
@@ -257,8 +279,8 @@ const CATS=[
   {id:"pinchada",name:"Mayor pinchada individual"},
   {id:"decepcion",name:"Decepción del año"},
   {id:"morata",name:"El Morata",desc:"Máximo fallón de ocasiones de gol"},
-  {id:"video",name:"Vídeo del año",list:"videos"},
-  {id:"foto",name:"Foto del año",list:"fotos"},
+  {id:"video",name:"Vídeo del año",media:"video"},
+  {id:"foto",name:"Foto del año",media:"image"},
   {id:"cuevas",name:"Cuevas máximo"},
   {id:"equipo",name:"Equipo del año",libre:true},
   {id:"fiesta",name:"Fiesta del año",libre:true},
@@ -266,8 +288,12 @@ const CATS=[
 ];
 const N=CATS.length;
 const FINALISTAS=4;
+const CHUNK=900000;                 // bytes por trozo guardado en Firestore
+const MAX_CHUNKS=20;                // vídeo de unos 17 MB como mucho
+const MAX_VIDEO=CHUNK*MAX_CHUNKS;
 const ME_KEY="insertaos-me",GALA_KEY="insertaos-gala";
 const draftKey=(r,n)=>`insertaos-draft${r}-${n}`;
+const catById=id=>CATS.find(c=>c.id===id);
 
 const params=new URLSearchParams(location.search);
 const DEMO=!C.firebase||!C.firebase.apiKey;
@@ -277,9 +303,14 @@ const forceGala=DEMO&&params.has("gala"),forceFinal=forceGala||(DEMO&&(params.ha
 const round=()=>forceGala||Date.now()>=GALA_START?3:forceFinal||Date.now()>=VOTE_END?2:1;
 const roundEnd=r=>r===1?VOTE_END:GALA_START;
 const fmt=t=>new Intl.DateTimeFormat("es-ES",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Madrid"}).format(t);
+const mb=b=>(b/1048576).toFixed(1).replace(".",",")+" MB";
 
 const S={tab:round()===3?"gala":"votar",me:null,vr:1,ballot:{},sent:{},step:0,ready:false,status:"",saving:false,participants:{},
   pick:null,gateErr:"",gateBusy:false,finalists:null,finState:"idle",
+  media:{},        // desde el contador 1: {foto:{Leo:meta}, video:{...}}
+  myMedia:{},      // primera votación: lo que has mandado tú
+  pending:null,    // foto/vídeo elegido y aún sin mandar
+  upload:null,     // {cat, p} mientras se sube
   results:null,resultsState:"idle",error:null,anim:{},
   g:{idx:0,phase:0,running:false,animP:-1,done:{}}};
 try{const g=JSON.parse(localStorage.getItem(GALA_KEY));if(g){S.g.idx=Math.min(+g.idx||0,N);S.g.done=g.done||{}}}catch(e){}
@@ -296,12 +327,18 @@ const clean=s=>String(s||"").replace(/\s+/g," ").trim().slice(0,60);
 const norm=s=>clean(s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 
 const pool=c=>(c.list?C[c.list]:C.amigos)||[];
-// Lo que puede votar quien está dentro en la ronda actual (nunca a sí mismo)
+// Lo que puede votar quien está dentro en la ronda actual (nunca a sí mismo, ni su propia foto/vídeo)
 const options=c=>{
-  const l=S.vr===1?(c.libre?[]:pool(c)):((S.finalists&&S.finalists[c.id])||[]);
+  const l=S.vr===1?(c.libre||c.media?[]:pool(c)):((S.finalists&&S.finalists[c.id])||[]);
   return l.filter(n=>norm(n)!==norm(S.me));
 };
-const votable=c=>S.vr===1&&c.libre?true:options(c).length>0;
+const votable=c=>S.vr===1?(c.libre||(!c.media&&options(c).length>0)):options(c).length>0;
+// En foto/vídeo se vota al dueño del archivo; se enseña con su título
+function label(c,v){
+  if(!c.media)return v;
+  const m=S.media[c.id]&&S.media[c.id][v];
+  return (m&&m.title?`«${m.title}» · `:"")+(c.media==="video"?"vídeo de ":"foto de ")+v;
+}
 
 /* =====================================================================
    Recuento: sirve para sacar los finalistas y para la gala
@@ -320,10 +357,12 @@ function count(ballots,c,valid){
   return [...t.values()].map(e=>({n:Object.entries(e.spell).sort((a,b)=>b[1]-a[1]||/^[A-ZÁÉÍÓÚÑ]/.test(b[0])-/^[A-ZÁÉÍÓÚÑ]/.test(a[0])||a[0].localeCompare(b[0],"es"))[0][0],v:e.v}))
     .sort((a,b)=>b.v-a.v||a.n.localeCompare(b.n,"es"));
 }
-// Los 4 más votados de la primera votación; si hay empate en el 4º puesto, pasan todos los empatados
+// Los 4 más votados de la primera votación; si hay empate en el 4º puesto, pasan todos los empatados.
+// En foto y vídeo pasan todos los que se han mandado.
 function pickFinalists(ballots){
   const out={};
   for(const c of CATS){
+    if(c.media){out[c.id]=Object.keys(S.media[c.id]||{}).sort((a,b)=>a.localeCompare(b,"es"));continue}
     const rows=count(ballots,c,c.libre?null:new Set(pool(c)));
     const cut=rows.length>FINALISTAS?rows[FINALISTAS-1].v:0;
     out[c.id]=rows.filter(r=>r.v>=cut).map(r=>r.n).sort((a,b)=>a.localeCompare(b,"es")); // en orden alfabético: no da pistas
@@ -334,9 +373,48 @@ async function ensureFinalists(){
   if(S.finalists)return S.finalists;
   if(S.finState==="loading")return null;
   S.finState="loading";
-  try{S.finalists=pickFinalists(await store.all(1));S.finState="done"}
-  catch(e){S.finState="error";console.error(e)}
+  try{
+    const [ballots,media]=await Promise.all([store.all(1),store.listMedia()]);
+    S.media={};for(const m of media){(S.media[m.cat]=S.media[m.cat]||{})[m.owner]=m}
+    S.finalists=pickFinalists(ballots);S.finState="done";
+  }catch(e){S.finState="error";console.error(e)}
   return S.finalists;
+}
+
+/* =====================================================================
+   Fotos y vídeos
+   ===================================================================== */
+// Las fotos se reducen en el móvil antes de subirlas (máx. 1600 px, menos de 900 KB)
+async function compressImage(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
+    const k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+    const cv=document.createElement("canvas");cv.width=Math.round(img.naturalWidth*k);cv.height=Math.round(img.naturalHeight*k);
+    cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+    for(const q of [.85,.75,.62,.5]){const b=await new Promise(r=>cv.toBlob(r,"image/jpeg",q));if(b&&b.size<=CHUNK)return b}
+    throw new Error("grande");
+  }finally{URL.revokeObjectURL(url)}
+}
+const urlCache=new Map();
+const mediaKey=m=>`${m.owner}_${m.cat}_${m.v||0}`;
+async function mediaURL(m){
+  const k=mediaKey(m);if(urlCache.has(k))return urlCache.get(k);
+  const b=await store.mediaBlob(m);if(!b)return null;
+  const u=URL.createObjectURL(b);urlCache.set(k,u);return u;
+}
+// Muestra una foto o un vídeo. Las fotos se cargan solas; los vídeos al pulsar (pesan más)
+function mediaView(m,{url}={}){
+  const box=el("div",{class:"media"});
+  const show=u=>{
+    if(!u){box.replaceChildren(el("span",{class:"hint",text:DEMO?"No disponible en modo prueba tras recargar":"No se ha podido cargar"}));return}
+    box.replaceChildren(m.type.startsWith("video/")?el("video",{src:u,controls:true,playsinline:true,preload:"metadata"}):el("img",{src:u,alt:m.title||"Foto",loading:"lazy"}));
+  };
+  const load=()=>{box.replaceChildren(el("span",{class:"hint",text:"Cargando…"}));mediaURL(m).then(show,()=>show(null))};
+  if(url)show(url);
+  else if(urlCache.has(mediaKey(m))||!m.type.startsWith("video/"))load();
+  else box.append(el("button",{class:"load",text:`▶ Ver vídeo (${mb(m.size)})`,onclick:load}));
+  return box;
 }
 
 /* =====================================================================
@@ -353,6 +431,11 @@ async function initStore(){
     const FAKE={equipo:["Los Galácticos","los galacticos","Atlético Insertao","Real Cubata","Los del Barrio"],
       fiesta:["Fiesta de Leo","fiesta de leo","Nochevieja","Fiestas del pueblo","La de la playa"],
       secundario:["El primo de Kike","El camarero","La vecina","El del bar","el primo de kike"]};
+    const blobs=new Map(); // en modo prueba los archivos solo viven mientras no recargas
+    const fakePhoto=(txt,h)=>new Promise(r=>{const cv=document.createElement("canvas");cv.width=800;cv.height=600;const x=cv.getContext("2d");
+      const g=x.createLinearGradient(0,0,800,600);g.addColorStop(0,`hsl(${h},60%,35%)`);g.addColorStop(1,`hsl(${h+60},70%,60%)`);x.fillStyle=g;x.fillRect(0,0,800,600);
+      x.fillStyle="#fff";x.font="bold 54px sans-serif";x.textAlign="center";x.fillText(txt,400,315);cv.toBlob(r,"image/jpeg",.8)});
+    const FAKE_MEDIA=["Aitor","Gabi","Iago","Richi"].map((o,i)=>({owner:o,cat:"foto",title:["En la playa","La cena","Selfie épico","Amanecer"][i],type:"image/jpeg",size:60000,chunks:1,v:1,fake:i}));
     store={
       async claim(name,pin){const v=J("demo-voters");
         if(v[name]&&v[name]!==pin)throw new Error("pin");
@@ -367,9 +450,18 @@ async function initStore(){
         const out=Object.entries(J(BK(r))).map(([by,votes])=>({by,votes}));
         const R=rng(r*7919);
         for(let i=0;i<12;i++){const v={};for(const c of CATS){
-          const l=r===1?(c.libre?FAKE[c.id]:pool(c)):(S.finalists&&S.finalists[c.id])||[];
+          const l=r===1?(c.libre?FAKE[c.id]:c.media?[]:pool(c)):(S.finalists&&S.finalists[c.id])||[];
           if(l.length)v[c.id]=l[Math.floor(R()**2*l.length)]}out.push({by:null,votes:v})}
-        return out;}
+        return out;},
+      async getMeta(name,cat){return J("demo-media")[`${name}_${cat}`]||null},
+      async putMedia(name,cat,{title,type,blob},prog){
+        if(round()!==1)throw new Error("cerrada");
+        for(let p=1;p<=5;p++){await sleep(120);prog&&prog(p/5)}
+        const meta={owner:name,cat,title,type,size:blob.size,chunks:Math.ceil(blob.size/CHUNK),v:Date.now()};
+        blobs.set(mediaKey(meta),blob);const all=J("demo-media");all[`${name}_${cat}`]=meta;W("demo-media",all);return meta;},
+      async delMedia(name,cat){const all=J("demo-media");delete all[`${name}_${cat}`];W("demo-media",all)},
+      async listMedia(){return [...Object.values(J("demo-media")),...FAKE_MEDIA]},
+      async mediaBlob(m){return m.fake!=null?fakePhoto(m.title,m.fake*70):blobs.get(mediaKey(m))||null}
     };return;
   }
   const V="10.12.2";
@@ -382,6 +474,7 @@ async function initStore(){
   const db=fs.getFirestore(app);const uid=cred.user.uid;
   const D=(c,id)=>fs.doc(db,c,id);
   const BC=r=>r===2?"ballots2":"ballots";
+  const metaOf=d=>{const x=d.data();return {owner:x.owner,cat:x.cat,title:x.title||"",type:x.type,size:x.size,chunks:x.chunks,v:x.updatedAt?x.updatedAt.toMillis():0}};
   store={
     async claim(name,pin){
       try{ // nombre libre: lo reservas con tu PIN
@@ -402,7 +495,32 @@ async function initStore(){
       await b.commit();
     },
     watchParticipants(cb){fs.onSnapshot(fs.collection(db,"participants"),q=>{const o={};q.forEach(d=>o[d.id]=d.data());cb(o)},()=>{})},
-    async all(r){const q=await fs.getDocs(fs.collection(db,BC(r)));return q.docs.map(d=>({by:d.id,votes:d.data().votes||{}}))}
+    async all(r){const q=await fs.getDocs(fs.collection(db,BC(r)));return q.docs.map(d=>({by:d.id,votes:d.data().votes||{}}))},
+    // Fotos y vídeos: un documento con los datos y el archivo troceado en "mediaChunks"
+    async getMeta(name,cat){try{const s=await fs.getDoc(D("media",`${name}_${cat}`));return s.exists()?metaOf(s):null}catch(e){return null}},
+    async putMedia(name,cat,{title,type,blob},prog){
+      const buf=new Uint8Array(await blob.arrayBuffer());const n=Math.ceil(buf.length/CHUNK);
+      const old=await this.getMeta(name,cat);
+      for(let i=0;i<n;i++){
+        await fs.setDoc(D("mediaChunks",`${name}_${cat}_${i}`),{owner:name,data:fs.Bytes.fromUint8Array(buf.slice(i*CHUNK,(i+1)*CHUNK))});
+        prog&&prog((i+1)/(n+1));
+      }
+      await fs.setDoc(D("media",`${name}_${cat}`),{owner:name,cat,title,type,size:buf.length,chunks:n,updatedAt:fs.serverTimestamp()});
+      if(old)for(let i=n;i<old.chunks;i++)await fs.deleteDoc(D("mediaChunks",`${name}_${cat}_${i}`)).catch(()=>{});
+      prog&&prog(1);
+      return await this.getMeta(name,cat);
+    },
+    async delMedia(name,cat){
+      const old=await this.getMeta(name,cat);if(!old)return;
+      await fs.deleteDoc(D("media",`${name}_${cat}`));
+      for(let i=0;i<old.chunks;i++)await fs.deleteDoc(D("mediaChunks",`${name}_${cat}_${i}`)).catch(()=>{});
+    },
+    async listMedia(){const q=await fs.getDocs(fs.collection(db,"media"));return q.docs.map(metaOf)},
+    async mediaBlob(m){
+      const parts=await Promise.all(Array.from({length:m.chunks},(_,i)=>fs.getDoc(D("mediaChunks",`${m.owner}_${m.cat}_${i}`))));
+      if(parts.some(p=>!p.exists()))return null;
+      return new Blob(parts.map(p=>p.data().data.toUint8Array()),{type:m.type});
+    }
   };
 }
 
@@ -424,10 +542,10 @@ let lastRound=round();
 setInterval(async()=>{
   renderClock();
   const r=round();
-  if(r!==lastRound&&!S.g.running){
+  if(r!==lastRound&&!S.g.running&&!S.upload){
     lastRound=r;
     if(S.me)await enter(S.me);
-    if(r===3){S.tab="gala";render();loadResults()}else render();
+    if(r===3){S.tab="gala";render();loadResults()}else{render();if(S.tab==="gala")loadResults()}
   }
   // Por si alguien se queda con cambios sin enviar: se envían solos en el último minuto
   if(S.me&&S.vr===r&&r<3&&!S.saving&&unsent()&&Object.keys(S.ballot).length&&roundEnd(r)-Date.now()<60e3)send();
@@ -492,10 +610,12 @@ async function enter(name){
   S.ballot=d&&typeof d==="object"?d:{...S.sent};
   // fuera votos a uno mismo, y en la final, votos a quien no es finalista
   for(const c of CATS){const v=S.ballot[c.id];
-    if(typeof v!=="string"||norm(v)===norm(name)||(S.vr===2&&!options(c).includes(v)))delete S.ballot[c.id]}
+    if(typeof v!=="string"||norm(v)===norm(name)||(S.vr===1&&c.media)||(S.vr===2&&!options(c).includes(v)))delete S.ballot[c.id]}
+  S.myMedia={};S.pending=null;
+  if(S.vr===1)for(const c of CATS)if(c.media)S.myMedia[c.id]=await store.getMeta(name,c.id);
   S.step=firstOpen();S.pick=null;S.status="";
 }
-function leave(){S.me=null;lsSet(ME_KEY,null);S.ballot={};S.sent={};S.status="";render()}
+function leave(){if(S.upload)return;S.me=null;lsSet(ME_KEY,null);S.ballot={};S.sent={};S.myMedia={};S.pending=null;S.status="";render()}
 
 /* =====================================================================
    Votar: un premio por pantalla, y al final se envía
@@ -506,8 +626,9 @@ function whoVoted(){
   return el("details",{class:"who-voted",id:"who"},
     el("summary",{text:`Han enviado su voto ${done} de ${C.amigos.length}`}),
     el("div",{class:"tags"},C.amigos.map(n=>{const p=S.participants[n];const v=p?p[f]||0:0;
-      return el("span",{class:"tag"+(v>=N?" done":v>0?" half":""),title:v?`${v} de ${N} premios`:"Sin enviar",text:n+(v>0&&v<N?` ${v}/${N}`:"")})})));
+      return el("span",{class:"tag"+(v>=N?" done":v>0?" half":""),title:v?`${v} premios`:"Sin enviar",text:n+(v>0&&v<N?` ${v}`:"")})})));
 }
+const stepDone=c=>!!S.ballot[c.id]||(S.vr===1&&c.media&&!!S.myMedia[c.id]);
 function renderVote(m){
   const r=round();
   m.append(el("div",{class:"me"},el("span",{},(r===3?"Has entrado como ":"Votando como "),el("strong",{text:S.me})),el("button",{class:"linkish",text:"No soy yo",onclick:leave})));
@@ -518,22 +639,30 @@ function renderVote(m){
   }
   m.append(whoVoted());
   if(S.vr===2)m.append(el("div",{class:"round-banner"},el("b",{text:"Votación final"}),
-    `Ya están los finalistas: los ${FINALISTAS} más votados de cada premio. Vota otra vez entre ellos hasta el ${fmt(GALA_START)}.`));
-  const done=CATS.filter(c=>S.ballot[c.id]).length;
+    `Ya están los finalistas: los ${FINALISTAS} más votados de cada premio, y todas las fotos y vídeos que se han mandado. Vota otra vez entre ellos hasta el ${fmt(GALA_START)}.`));
+  const done=CATS.filter(stepDone).length;
   m.append(el("nav",{class:"dots","aria-label":"Premios"},
-    CATS.map((c,i)=>el("button",{class:"dot"+(S.ballot[c.id]?" on":""),"aria-current":S.step===i?"step":false,title:c.name,"aria-label":c.name,text:String(i+1),onclick:()=>go(i)})),
+    CATS.map((c,i)=>el("button",{class:"dot"+(stepDone(c)?" on":""),"aria-current":S.step===i?"step":false,title:c.name,"aria-label":c.name,text:String(i+1),onclick:()=>go(i)})),
     el("button",{class:"dot end"+(done===N?" on":""),"aria-current":S.step===N?"step":false,text:"Enviar",onclick:()=>go(N)})));
   const slide=S.anim.slide?" slide-"+S.anim.slide:"";
   if(S.step<N){
     const c=CATS[S.step],pick=S.ballot[c.id];
     const kick=(S.vr===2?"Finalistas · ":"")+`Premio ${S.step+1} de ${N}`;
     let body;
-    if(S.vr===1&&c.libre){ // escribir la respuesta
+    if(S.vr===1&&c.media)body=mediaUploader(c);
+    else if(S.vr===1&&c.libre){ // escribir la respuesta
       const inp=el("input",{class:"free",id:"free",type:"text",maxlength:"60",autocomplete:"off","data-cat":c.id,"aria-label":"Tu respuesta",placeholder:"Escríbelo aquí…",value:pick||""});
       inp.addEventListener("keydown",e=>{if(e.key==="Enter")writeIn(c.id,inp.value)});
       body=[el("div",{class:"free-row"},inp,el("button",{class:"btn",text:pick?"Cambiar":"Guardar",onclick:()=>writeIn(c.id,inp.value)})),
         pick?el("div",{},el("span",{class:"answer"+(S.anim.picked===c.id+"|"?" just":""),text:pick})):
           el("p",{class:"hint",style:"margin-top:.6rem",text:"Escribe lo que quieras. Las 4 respuestas más repetidas pasan a la votación final."})];
+    }else if(c.media){ // votación final de fotos / vídeos
+      const list=options(c);
+      body=list.length?el("div",{class:"media-grid"},list.map(o=>{const mm=S.media[c.id][o],on=pick===o;
+        return el("div",{class:"tile"+(on?" on":"")},mediaView(mm),
+          mm.title?el("span",{class:"t",text:mm.title}):null,el("span",{class:"by",text:"De "+o}),
+          el("button",{class:"chip"+(S.anim.picked===c.id+"|"+o?" just":""),"aria-pressed":String(on),text:on?"Tu voto":"Votar esta",onclick:()=>vote(c.id,o)}))})):
+        el("p",{class:"empty",text:"Nadie más ha mandado nada en este premio."});
     }else{
       const list=options(c);
       body=list.length?el("div",{class:"chips"},list.map(n=>el("button",{
@@ -544,8 +673,8 @@ function renderVote(m){
       el("p",{class:"kicker",text:kick}),el("h3",{text:c.name}),c.desc?el("p",{class:"desc",text:c.desc}):null,
       body,S.status?el("p",{class:"err",role:"alert",style:"margin-top:.7rem",text:S.status}):null,
       el("div",{class:"nav"},
-        el("button",{class:"btn ghost",disabled:S.step===0,text:"← Anterior",onclick:()=>go(S.step-1)}),
-        el("button",{class:"btn",text:S.step===N-1?"Revisar y enviar →":"Siguiente →",onclick:()=>go(S.step+1)}))));
+        el("button",{class:"btn ghost",disabled:S.step===0||!!S.upload,text:"← Anterior",onclick:()=>go(S.step-1)}),
+        el("button",{class:"btn",disabled:!!S.upload,text:S.step===N-1?"Revisar y enviar →":"Siguiente →",onclick:()=>go(S.step+1)}))));
   }else{
     const missing=CATS.filter(c=>!S.ballot[c.id]&&votable(c)).length;
     const hasSent=Object.keys(S.sent).length>0,changed=unsent();
@@ -559,17 +688,75 @@ function renderVote(m){
         el("button",{class:"btn send",disabled:S.saving||!changed||!Object.keys(S.ballot).length,
           text:S.saving?"Enviando…":!hasSent?"Enviar mis votos":changed?"Enviar cambios":"Enviado ✓",onclick:send}),
         S.status?el("p",{class:"err",role:"alert",text:S.status}):null,
-        el("p",{class:"hint",text:`Puedes cambiar y volver a enviar hasta el ${fmt(roundEnd(S.vr))}. Nadie ve lo que votas.`})),
+        el("p",{class:"hint",text:`Puedes cambiar y volver a enviar hasta el ${fmt(roundEnd(S.vr))}. Nadie ve lo que votas.`+(S.vr===1?" Las fotos y vídeos se mandan aparte, en su premio.":"")})),
       el("div",{class:"nav"},el("button",{class:"btn ghost",text:"← Anterior",onclick:()=>go(N-1)}))));
   }
 }
 function ballotList(readOnly){
-  return el("ol",{class:"ballot-list"},CATS.map((c,i)=>{const v=S.ballot[c.id];
+  return el("ol",{class:"ballot-list"},CATS.map((c,i)=>{
+    let v=S.ballot[c.id],txt;
+    if(S.vr===1&&c.media)txt=S.myMedia[c.id]?(c.media==="video"?"Vídeo mandado":"Foto mandada"):null;
+    else txt=v?label(c,v):null;
     return el("li",{},el("button",{disabled:readOnly,onclick:()=>go(i)},el("span",{text:c.name}),
-      el("span",{class:"v"+(v?"":" none"),text:v||(votable(c)?"Sin votar":"Sin opciones")})))}));
+      el("span",{class:"v"+(txt?"":" none"),text:txt||(S.vr===1&&c.media?"Sin mandar":votable(c)?"Sin votar":"Sin opciones")})))}));
 }
+
+/* Mandar la foto / el vídeo (primera votación) */
+function mediaUploader(c){
+  const isV=c.media==="video",mine=S.myMedia[c.id],pend=S.pending&&S.pending.cat===c.id?S.pending:null,up=S.upload&&S.upload.cat===c.id?S.upload:null;
+  const what=isV?"vídeo":"foto";
+  const file=el("input",{type:"file",accept:isV?"video/*":"image/*",id:"file"});
+  file.addEventListener("change",()=>pickFile(c,file.files[0]));
+  const chooser=(txt)=>el("label",{class:"drop"},file,el("b",{text:txt}),
+    el("span",{class:"hint",text:isV?`Máximo ${mb(MAX_VIDEO)}. Si pesa más, pásalo antes por WhatsApp para que se comprima.`:"Se reduce sola para que suba rápido."}));
+  if(up)return el("div",{class:"mine"},el("p",{style:"margin:0;font-weight:600",text:`Subiendo ${what}… ${Math.round(up.p*100)}%`}),el("div",{class:"upbar"},el("span",{style:`width:${up.p*100}%`})),
+    el("p",{class:"hint",text:"No cierres la página hasta que termine."}));
+  if(pend){
+    const title=el("input",{class:"free",id:"mtitle",type:"text",maxlength:"60",placeholder:"Ponle un título (opcional)",value:pend.title||""});
+    title.addEventListener("input",()=>{pend.title=title.value});
+    return el("div",{class:"mine"},mediaView({type:pend.type,title:pend.title},{url:pend.url}),title,
+      el("div",{class:"row"},el("button",{class:"btn",text:`Mandar ${what}`,onclick:()=>uploadPending()}),
+        el("button",{class:"btn ghost",text:"Elegir otro",onclick:()=>{URL.revokeObjectURL(pend.url);S.pending=null;render()}})));
+  }
+  if(mine)return el("div",{class:"mine"+(S.anim.sent?" slide-next":"")},
+    el("span",{class:"stamp"+(S.anim.sent?" anim":""),style:"justify-self:start",text:isV?"Vídeo mandado":"Foto mandada"}),
+    mediaView(mine),mine.title?el("p",{style:"margin:0;font-weight:600",text:mine.title}):null,
+    el("p",{class:"hint",text:`Solo lo ves tú. Desde el ${fmt(VOTE_END)} lo verán todos y se votará.`}),
+    el("div",{class:"row"},chooser(`Cambiar ${what}`),el("button",{class:"btn ghost",text:"Quitar",onclick:()=>removeMedia(c)})));
+  return el("div",{},chooser(isV?"🎬 Elegir vídeo":"📷 Elegir foto"),
+    el("p",{class:"hint",style:"margin-top:.6rem",text:`Cada uno manda ${isV?"su mejor vídeo":"su mejor foto"} del año. Desde el ${fmt(VOTE_END)} se ven todos y se votan.`}));
+}
+async function pickFile(c,f){
+  if(!f)return;
+  S.status="";
+  try{
+    let blob=f,type=f.type||"";
+    if(c.media==="image"){if(!type.startsWith("image/"))throw new Error("Eso no es una foto.");blob=await compressImage(f);type="image/jpeg"}
+    else{if(!type.startsWith("video/"))throw new Error("Eso no es un vídeo.");if(f.size>MAX_VIDEO)throw new Error(`El vídeo pesa ${mb(f.size)} y el máximo es ${mb(MAX_VIDEO)}. Pásalo por WhatsApp para comprimirlo y vuelve a probar.`)}
+    if(S.pending)URL.revokeObjectURL(S.pending.url);
+    S.pending={cat:c.id,blob,type,url:URL.createObjectURL(blob),title:""};
+  }catch(e){S.status=e.message==="grande"?"No se ha podido reducir la foto. Prueba con otra.":e.message||"No se ha podido abrir el archivo."}
+  render();
+}
+async function uploadPending(){
+  const p=S.pending;if(!p||S.upload||round()!==1)return;
+  S.upload={cat:p.cat,p:0};S.status="";render();
+  try{
+    const meta=await store.putMedia(S.me,p.cat,{title:clean(p.title),type:p.type,blob:p.blob},x=>{S.upload.p=x;const b=$(".upbar span");if(b)b.style.width=x*100+"%";const t=$(".mine p");if(t)t.textContent=`Subiendo… ${Math.round(x*100)}%`});
+    if(meta)urlCache.set(mediaKey(meta),p.url);
+    S.myMedia[p.cat]=meta;S.pending=null;S.anim={sent:true};
+  }catch(e){console.error(e);S.status=round()!==1?"La primera votación ya está cerrada.":"No se ha podido subir. Inténtalo otra vez."}
+  S.upload=null;render();
+}
+async function removeMedia(c){
+  if(!confirm(c.media==="video"?"¿Quitar tu vídeo?":"¿Quitar tu foto?"))return;
+  try{await store.delMedia(S.me,c.id);S.myMedia[c.id]=null}catch(e){S.status="No se ha podido quitar. Inténtalo otra vez."}
+  render();
+}
+
 let advance=null;
 function go(i){
+  if(S.upload)return;
   clearTimeout(advance);
   const f=$("#free");if(f&&clean(f.value)!==(S.ballot[f.dataset.cat]||""))if(!writeIn(f.dataset.cat,f.value,true))return;
   i=Math.max(0,Math.min(N,i));if(i===S.step)return;
@@ -584,7 +771,7 @@ function vote(cat,name){
   if(was===name)delete S.ballot[cat];else S.ballot[cat]=name;
   draft();S.anim={picked:cat+"|"+name};S.status="";render();
   clearTimeout(advance);
-  if(!was&&S.ballot[cat]){const at=S.step;advance=setTimeout(()=>{if(S.step===at&&S.me)go(at+1)},700)}
+  if(!was&&S.ballot[cat]){const at=S.step;advance=setTimeout(()=>{if(S.step===at&&S.me)go(at+1)},catById(cat).media?1100:700)}
 }
 // Respuesta escrita. Devuelve false si no vale (y no deja avanzar)
 function writeIn(cat,text,quiet){
@@ -637,6 +824,7 @@ function places(t){
   return out;
 }
 const join=a=>a.length<2?a[0]:a.slice(0,-1).join(", ")+" y "+a[a.length-1];
+const joinL=(c,a)=>join(a.map(v=>label(c,v)));
 const votos=v=>`${v} ${v===1?"voto":"votos"}`;
 const saveGala=()=>lsSet(GALA_KEY,JSON.stringify({idx:S.g.idx,done:S.g.done}));
 
@@ -673,17 +861,22 @@ function gotoAward(i){
 }
 function renderFinalists(m){
   m.append(el("h2",{text:"Los finalistas"}));
-  m.append(el("p",{class:"lede",text:`Los ${FINALISTAS} más votados de cada premio en la primera votación, en orden alfabético. Ahora se vota entre ellos hasta el ${fmt(GALA_START)}, y ahí empieza la gala.`}));
+  m.append(el("p",{class:"lede",text:`Los ${FINALISTAS} más votados de cada premio en la primera votación, en orden alfabético, y todas las fotos y vídeos que se han mandado. Ahora se vota entre ellos hasta el ${fmt(GALA_START)}, y ahí empieza la gala.`}));
   if(!S.finalists){m.append(el("p",{class:"notice",text:S.finState==="error"?"No se han podido cargar los finalistas. Recarga la página en un momento.":"Contando la primera votación…"}));return}
   CATS.forEach((c,k)=>{const l=S.finalists[c.id]||[];
-    m.append(el("section",{class:"fin",style:`animation-delay:${k*.06}s`},el("h3",{text:c.name}),
-      l.length?el("div",{},l.map(n=>el("span",{class:"fchip",text:n}))):el("p",{class:"empty",style:"margin:0",text:"Nadie votó en este premio."})))});
+    let body;
+    if(!l.length)body=el("p",{class:"empty",style:"margin:0",text:c.media?"Nadie ha mandado nada.":"Nadie votó en este premio."});
+    else if(c.media)body=el("div",{class:"media-grid"},l.map(o=>{const mm=S.media[c.id][o];
+      return el("div",{class:"tile"},mediaView(mm),mm.title?el("span",{class:"t",text:mm.title}):null,el("span",{class:"by",text:"De "+o}))}));
+    else body=el("div",{},l.map(n=>el("span",{class:"fchip",text:n})));
+    m.append(el("section",{class:"fin",style:`animation-delay:${k*.06}s`},el("h3",{text:c.name}),body));
+  });
 }
 function renderGala(m){
   const r0=round();
   if(r0===1){
     m.append(el("h2",{text:"La gala"}));
-    m.append(el("p",{class:"lede",text:`Primero se vota libremente hasta el ${fmt(VOTE_END)}. Entonces salen aquí los ${FINALISTAS} más votados de cada premio y se vota entre ellos hasta el ${fmt(GALA_START)}. Esos votos se guardan bajo llave y se revelan aquí, premio a premio, en la gala.`}));
+    m.append(el("p",{class:"lede",text:`Primero se vota libremente hasta el ${fmt(VOTE_END)}. Entonces salen aquí los ${FINALISTAS} más votados de cada premio y todas las fotos y vídeos, y se vota entre ellos hasta el ${fmt(GALA_START)}. Esos votos se guardan bajo llave y se revelan aquí, premio a premio, en la gala.`}));
     return;
   }
   if(r0===2)return renderFinalists(m);
@@ -697,7 +890,7 @@ function renderGala(m){
       el("p",{class:"kicker",text:`${r.voters} ${r.voters===1?"persona ha votado":"personas han votado"} en la final`}),
       el("h3",{text:"Palmarés"}),
       el("ol",{class:"palmares"},CATS.map((c,k)=>{const pl=places(r.tally[c.id]);
-        return el("li",{style:`animation-delay:${k*.08}s`},el("span",{text:c.name}),el("span",{class:"v",text:pl.length?join(pl[0].names):"—"}))})),
+        return el("li",{style:`animation-delay:${k*.08}s`},el("span",{text:c.name}),el("span",{class:"v",text:pl.length?joinL(c,pl[0].names):"—"}))})),
       el("div",{class:"nav"},el("button",{class:"btn ghost",text:"← Último premio",onclick:()=>gotoAward(N-1)}),
         el("button",{class:"btn ghost",text:"Repetir la gala",onclick:()=>{S.g.done={};gotoAward(0)}}))));
     return;
@@ -723,7 +916,7 @@ function renderGala(m){
     // Foco de arriba: el 4º, o el redoble
     const spot=el("div",{class:"spot"});
     if(pl[3]&&(p===1||p===2))spot.append(el("div",{class:"nm-card"+(A(1)?" drop-in":""),id:"fourth"},
-      el("small",{text:"4º puesto"}),el("b",{text:join(pl[3].names)}),el("small",{text:votos(pl[3].v)})));
+      el("small",{text:"4º puesto"}),el("b",{text:joinL(c,pl[3].names)}),el("small",{text:votos(pl[3].v)})));
     if(p===5)spot.append(el("p",{class:"drumline",text:"Y el ganador es…"}));
     stage.append(spot);
     // Podio: 2º · 1º · 3º
@@ -731,14 +924,14 @@ function renderGala(m){
       const g=pl[k],shown=p>=at;
       return el("div",{class:"col "+cls},
         el("div",{class:"who-box"+(shown&&g&&A(at)?" "+animCls:"")},
-          shown?(g?[el("span",{class:"nm",text:join(g.names)}),el("span",{class:"vv",text:votos(g.v)})]:el("span",{class:"q",text:"—"}))
+          shown?(g?[el("span",{class:"nm",text:joinL(c,g.names)}),el("span",{class:"vv",text:votos(g.v)})]:el("span",{class:"q",text:"—"}))
                :el("span",{class:"q",text:"?"})),
         el("div",{class:"block",text:String(k+1)}));
     };
     stage.append(el("div",{class:"pod"},col(1,"c2",4,"rise"),col(0,"c1",6,"winner"),col(2,"c3",3,"rise")));
     // Papelera
     stage.append(el("div",{class:"bin-row"},
-      pl[3]&&p>=3?el("p",{class:"bin-tag"+(A(3)?" in":"")},"A la basura: ",el("b",{text:join(pl[3].names)}),el("br"),votos(pl[3].v)):null,
+      pl[3]&&p>=3?el("p",{class:"bin-tag"+(A(3)?" in":"")},"A la basura: ",el("b",{text:joinL(c,pl[3].names)}),el("br"),votos(pl[3].v)):null,
       el("div",{class:"bin",id:"bin","aria-hidden":"true"},el("div",{class:"bin-lid"}),el("div",{class:"bin-body"}))));
     if(A(6)){
       const cf=el("div",{class:"confetti","aria-hidden":"true"});
@@ -748,6 +941,9 @@ function renderGala(m){
     }
   }
   m.append(stage);
+  // En foto y vídeo, cuando sale el ganador se enseña en grande
+  if(c.media&&pl.length&&p>=6)m.append(el("div",{class:"win-media"+(A(6)?" slide-next":"")},
+    pl[0].names.map(o=>S.media[c.id]&&S.media[c.id][o]?mediaView(S.media[c.id][o]):null)));
 
   if(!S.g.running)m.append(el("div",{class:"g-ctrl"},
     el("button",{class:"btn ghost",disabled:i===0,text:"← Anterior",onclick:()=>gotoAward(i-1)}),

@@ -79,6 +79,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Fotos y vídeos del año. Cada uno manda uno de cada en la primera votación.
+    // Hasta el contador 1 solo los ve su dueño; después los ve todo el mundo para votarlos.
+    // "media" guarda los datos; el archivo va troceado (máx. 20 trozos de 900 KB) en "mediaChunks".
+    match /media/{id} {
+      allow get:  if !round1() || owns(resource.data.owner);
+      allow list: if !round1();
+      allow create, update: if round1() && validName(request.resource.data.owner) && owns(request.resource.data.owner)
+        && request.resource.data.keys().hasOnly(['owner','cat','title','type','size','chunks','updatedAt'])
+        && request.resource.data.cat in ['foto','video']
+        && id == request.resource.data.owner + '_' + request.resource.data.cat
+        && request.resource.data.title is string && request.resource.data.title.size() <= 60
+        && request.resource.data.type is string && request.resource.data.type.size() <= 60
+        && request.resource.data['size'] is int
+        && request.resource.data.chunks is int && request.resource.data.chunks >= 1 && request.resource.data.chunks <= 20
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if round1() && owns(resource.data.owner);
+    }
+    match /mediaChunks/{id} {
+      allow get:  if !round1() || owns(resource.data.owner);
+      allow list: if false;
+      allow create, update: if round1() && validName(request.resource.data.owner) && owns(request.resource.data.owner)
+        && request.resource.data.keys().hasOnly(['owner','data'])
+        && id.matches(request.resource.data.owner + '_(foto|video)_([0-9]|1[0-9])')
+        && request.resource.data.data is bytes && request.resource.data.data.size() <= 900000;
+      allow delete: if round1() && owns(resource.data.owner);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

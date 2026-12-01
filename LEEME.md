@@ -37,6 +37,10 @@ La `apiKey` de Firebase no es secreta: está pensada para ir en la web. Lo que p
 2. **Votación final**, del 13 al **25 de diciembre a las 23:59**. Pasan a la final los **4 más votados de cada premio** (también en los premios escritos). Si hay empate en el 4º puesto, pasan todos los empatados. Los finalistas salen en la pestaña Gala, en orden alfabético, y se vuelve a votar entre ellos.
 3. **Gala**, desde el 25 a las 23:59, con los resultados de la votación final.
 
+**Foto del año y Vídeo del año:** en la primera votación cada uno **manda su foto y su vídeo** desde su premio. Las fotos se reducen solas; los vídeos pueden pesar hasta unos 17 MB (si pesa más, que lo pase antes por WhatsApp para comprimirlo). Hasta el 13 solo los ve quien los manda. Desde el 13 se ven todos (en Votar y en la pestaña Gala) y en la final se vota entre todos los mandados. Nadie puede votar su propia foto o vídeo. En la gala, al salir el ganador se enseña en grande.
+
+Los archivos se guardan en la propia base de datos (Firestore) troceados, porque Firebase Storage obliga a poner tarjeta (plan Blaze). Con el plan gratis caben de sobra (1 GB). El plan gratis deja descargar 10 GB al mes: los vídeos solo se descargan si alguien pulsa "Ver vídeo".
+
 En las dos votaciones se puede cambiar y reenviar hasta el cierre. Si alguien deja cambios sin enviar con la web abierta, se envían solos en el último minuto.
 
 En los premios escritos, las respuestas que solo cambian en mayúsculas, tildes o espacios cuentan como la misma ("Fiesta de Leo" = "fiesta de léo"). Si alguien lo escribe distinto ("Fiesta Leo"), cuenta aparte.
