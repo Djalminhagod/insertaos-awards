@@ -5,11 +5,13 @@ service cloud.firestore {
     // Fechas en milisegundos. Si las cambias en index.html, cámbialas también aquí.
     // Contador 1: fin de la primera votación (13/12/2026 23:59 hora de España)
     function voteEnd()   { return timestamp.value(1797202740000); }
-    // Contador 2: fin de la votación final y empieza la gala (25/12/2026 23:59 hora de España)
-    function galaStart() { return timestamp.value(1798239540000); }
+    // Contador 2: fin de la votación final (25/12/2026 23:59 hora de España)
+    function finalEnd()  { return timestamp.value(1798239540000); }
+    // Gala: lectura de resultados; desde aquí se pueden leer los votos de la final (26/12/2026 21:00 hora de España)
+    function galaStart() { return timestamp.value(1798315200000); }
     function round1()    { return request.time < voteEnd(); }
-    function round2()    { return request.time >= voteEnd() && request.time < galaStart(); }
-    function canJoin()   { return request.time < galaStart(); }
+    function round2()    { return request.time >= voteEnd() && request.time < finalEnd(); }
+    function canJoin()   { return request.time < finalEnd(); }
     function galaOpen()  { return request.time >= galaStart(); }
 
     // Solo pueden votar estos nombres (los mismos que "amigos" en index.html)
